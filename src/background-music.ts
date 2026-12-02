@@ -17,6 +17,19 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
   let started = false;
   let failed = false;
   let desired = true;
+  const hint = document.createElement('div');
+  hint.textContent = '轻触页面开启音乐 ♪';
+  hint.setAttribute('role', 'status');
+  Object.assign(hint.style, {
+    position: 'fixed', zIndex: '4', right: '20px',
+    top: 'max(78px, calc(env(safe-area-inset-top) + 62px))',
+    padding: '6px 9px', borderRadius: '12px',
+    background: 'rgba(23, 35, 46, .78)', color: '#e9e2ce',
+    fontSize: '10px', letterSpacing: '.04em', pointerEvents: 'none',
+    opacity: '0', transition: 'opacity .3s'
+  });
+  document.body.appendChild(hint);
+  let showHint = false;
 
   function updateButton(): void {
     const state = failed ? 'error' : muted ? 'muted' : context.state === 'running' && started ? 'playing' : 'blocked';
@@ -25,6 +38,7 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
     button.setAttribute('aria-label', label);
     button.title = label;
     button.setAttribute('aria-pressed', String(state === 'playing'));
+    hint.style.opacity = showHint && state === 'blocked' ? '1' : '0';
   }
 
   function schedule(): void {
@@ -86,8 +100,11 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
     attemptStart();
   };
   document.addEventListener('pointerdown', unlock, { capture: true });
+  document.addEventListener('touchend', unlock, { capture: true, passive: true });
+  document.addEventListener('click', unlock, { capture: true });
   document.addEventListener('keydown', unlock, { capture: true });
   context.addEventListener('statechange', updateButton);
   window.setInterval(() => { if (started && context.state === 'running') schedule(); }, 15000);
   attemptStart();
+  window.setTimeout(() => { showHint = true; updateButton(); }, 1500);
 }
