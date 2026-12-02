@@ -11,6 +11,7 @@ import { bindGlobeGestures } from './interaction';
 import { refineArcticScene } from './arctic-refinements';
 import { createSnowAndWaterSystem } from './snowSystem';
 import { SnowGlobeAudio } from './audio';
+import { setupBackgroundMusic } from './background-music';
 
 export interface CameraPreset {
   pos: [number, number, number];
@@ -303,6 +304,7 @@ async function init() {
   if (isCaptureMode) {
     document.body.classList.add('capture-mode');
   }
+  if (!isCaptureMode) setupBackgroundMusic(document.getElementById('music-toggle') as HTMLButtonElement);
 
   const loaderEl = document.getElementById('loader');
   const loaderBar = document.getElementById('loader-bar');
