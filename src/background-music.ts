@@ -17,6 +17,14 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
   let started = false;
   let failed = false;
   let desired = true;
+  let interacted = false;
+  let usingFallback = false;
+  let loadTimer: number | undefined;
+  let loaded: Promise<void> | null = null;
+  const fallback = new Audio(`${import.meta.env.BASE_URL}winter-music.mp3`);
+  fallback.preload = 'metadata';
+  fallback.loop = true;
+  fallback.volume = 0.12;
   const hint = document.createElement('div');
   hint.textContent = '轻触页面开启音乐 ♪';
   hint.setAttribute('role', 'status');
@@ -32,13 +40,14 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
   let showHint = false;
 
   function updateButton(): void {
-    const state = failed ? 'error' : muted ? 'muted' : context.state === 'running' && started ? 'playing' : 'blocked';
+    const state = muted ? 'muted' : usingFallback && !fallback.paused ? 'playing' : failed ? 'error' : context.state === 'running' && started ? 'playing' : interacted && !buffer ? 'loading' : 'blocked';
     button.dataset.state = state;
-    const label = state === 'playing' ? '静音背景音乐' : state === 'error' ? '背景音乐加载失败' : '开启背景音乐';
+    const label = state === 'playing' ? '静音背景音乐' : state === 'error' ? '音乐暂时无法加载，点击重试' : state === 'loading' ? '音乐加载中' : '开启背景音乐';
     button.setAttribute('aria-label', label);
     button.title = label;
     button.setAttribute('aria-pressed', String(state === 'playing'));
-    hint.style.opacity = showHint && state === 'blocked' ? '1' : '0';
+    hint.textContent = state === 'error' ? '音乐加载失败，点小怪兽重试' : state === 'loading' ? '音乐加载中…' : '轻触页面开启音乐 ♪';
+    hint.style.opacity = showHint && (state === 'blocked' || state === 'loading' || state === 'error') ? '1' : '0';
   }
 
   function schedule(): void {
@@ -66,28 +75,69 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
     updateButton();
   }
 
-  const loaded = fetch(`${import.meta.env.BASE_URL}winter-music.mp3`)
-    .then(response => { if (!response.ok) throw new Error('Music unavailable'); return response.arrayBuffer(); })
-    .then(data => context.decodeAudioData(data))
-    .then(decoded => { buffer = decoded; if (context.state === 'running' && desired) schedule(); })
-    .catch(() => { failed = true; updateButton(); });
+  function loadMusic(): Promise<void> {
+    if (loaded) return loaded;
+    failed = false;
+    const controller = new AbortController();
+    const timeout = new Promise<never>((_, reject) => {
+      loadTimer = window.setTimeout(() => { controller.abort(); reject(new Error('Music loading timed out')); }, 20000);
+    });
+    const decode = fetch(`${import.meta.env.BASE_URL}winter-music.mp3`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('Music unavailable'); return response.arrayBuffer(); })
+      .then(data => context.decodeAudioData(data));
+    loaded = Promise.race([decode, timeout])
+      .then(decoded => { buffer = decoded; if (context.state === 'running' && desired && !usingFallback && !started) schedule(); })
+      .catch(() => { failed = true; loaded = null; updateButton(); })
+      .finally(() => { window.clearTimeout(loadTimer); });
+    updateButton();
+    return loaded;
+  }
 
-  function attemptStart(): void {
+  function attemptStart(fromGesture = false): void {
     if (failed || muted || !desired) return;
+    if (fromGesture) {
+      interacted = true;
+      // Starting a silent source synchronously helps unlock Web Audio on iOS.
+      try {
+        const unlock = context.createBufferSource();
+        unlock.buffer = context.createBuffer(1, 1, context.sampleRate);
+        unlock.connect(context.destination);
+        unlock.start();
+        unlock.onended = () => unlock.disconnect();
+      } catch { /* resume remains available */ }
+    }
     // Invoke resume immediately in the user gesture, before awaiting the download.
-    context.resume().then(() => loaded).then(() => {
+    context.resume().then(() => loadMusic()).then(() => {
       if (buffer && !started && context.state === 'running') schedule();
       updateButton();
     }).catch(() => updateButton());
+    if (fromGesture) window.setTimeout(() => {
+      if (!started && !usingFallback && !muted && context.state !== 'running') { failed = true; updateButton(); }
+    }, 3000);
     updateButton();
   }
   button.addEventListener('click', () => {
-    if (failed) return;
+    if (failed) {
+      // Try a native media element directly inside the tap on retry.
+      failed = false;
+      muted = false;
+      desired = true;
+      interacted = true;
+      usingFallback = true;
+      updateButton();
+      fallback.play().then(updateButton).catch(() => { failed = true; usingFallback = false; updateButton(); });
+      return;
+    }
+    if (usingFallback) {
+      if (fallback.paused) { muted = false; fallback.play().then(updateButton).catch(() => { failed = true; updateButton(); }); }
+      else { muted = true; fallback.pause(); updateButton(); }
+      return;
+    }
     if (context.state !== 'running' || !started) {
       muted = false;
       desired = true;
       master.gain.setTargetAtTime(0.12, context.currentTime, 0.15);
-      attemptStart();
+      attemptStart(true);
     } else {
       muted = !muted;
       desired = !muted;
@@ -97,7 +147,7 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
   });
   const unlock = (event: Event) => {
     if (button.contains(event.target as Node)) return;
-    attemptStart();
+    attemptStart(true);
   };
   document.addEventListener('pointerdown', unlock, { capture: true });
   document.addEventListener('touchend', unlock, { capture: true, passive: true });
@@ -105,6 +155,7 @@ export function setupBackgroundMusic(button: HTMLButtonElement): void {
   document.addEventListener('keydown', unlock, { capture: true });
   context.addEventListener('statechange', updateButton);
   window.setInterval(() => { if (started && context.state === 'running') schedule(); }, 15000);
+  loadMusic();
   attemptStart();
   window.setTimeout(() => { showHint = true; updateButton(); }, 1500);
 }
