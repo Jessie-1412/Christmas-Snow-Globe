@@ -1,3 +1,4 @@
+import { bindWinterTouch } from './winter-touch';
 import * as THREE from 'three/webgpu';
 import { createDaylightStudioEnvScene } from './textures';
 import { buildSnowGlobeAndDesk, CITY_FLOOR_Y, R_INNER, SPHERE_CENTER_Y } from './globe';
@@ -202,6 +203,8 @@ function batchManhattanStaticMeshes(manhattan: ManhattanSceneData): (cover: numb
         };
         staticBuckets.set(key, bucket);
       }
+      g.userData.branch=mesh.userData.branch;
+      g.userData.stem=mesh.geometry.type==='CylinderGeometry';
       bucket.geos.push(g);
     }
   });
@@ -250,6 +253,16 @@ function batchManhattanStaticMeshes(manhattan: ManhattanSceneData): (cover: numb
   for (const bucket of staticBuckets.values()) {
     const mergedGeo = mergeGeos(bucket.geos);
     const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material);
+    // Keep each twig, foliage and snow cap addressable within the shared draw calls.
+    if(rootGroup.name==='Snowy pine'){
+      let start=0;
+      mergedMesh.userData.parts=bucket.geos.map(g=>{
+        const count=g.attributes.position.count;
+        const part={id:g.userData.branch,start,count,stem:g.userData.stem};
+        start+=count;
+        return part;
+      }).filter(p=>p.id!==undefined);
+    }
     mergedMesh.castShadow = bucket.castShadow;
     mergedMesh.receiveShadow = bucket.receiveShadow;
     rootGroup.add(mergedMesh);
@@ -464,6 +477,12 @@ async function init() {
   applySphericalWaterLensToHierarchy(manhattan.group);
   santaVisit?.prepareGround(manhattan.group);
   delivery?.prepareGround(manhattan.group);
+  const pines=manhattan.group.children.filter((o:THREE.Object3D)=>o.name==='Snowy pine') as THREE.Group[];
+  for(const tree of pines){
+    manhattan.group.remove(tree);
+    globeAssembly.cityMount.add(tree);
+    batchManhattanStaticMeshes({...manhattan,group:tree,accumulatableSnowMeshes:[]});
+  }
   const updateSnowCoverBatch = batchManhattanStaticMeshes(manhattan);
 
   await updateLoader(88, 'Preparing the Christmas snowman and snowfall…');
@@ -505,7 +524,9 @@ async function init() {
 
   const canvas = renderer.domElement;
 
+  const winter=delivery?bindWinterTouch(camera,canvas,globeAssembly.cityMount,manhattan.group,pines,taxiSystem.group,delivery):null;
   const gestures = bindGlobeGestures(canvas, {
+    tap: winter?.tap,
     interact() {
       lastInteractionTime = performance.now(); autoOrbit = false; manualCameraOverride = false;
       camTheta += gyroTheta; camPhi = THREE.MathUtils.clamp(camPhi + gyroPhi, .5, 1.56);
@@ -601,6 +622,7 @@ async function init() {
     globeAssembly.globeRig.rotation.set(globeTiltX, 0, globeTiltZ);
 
     taxiSystem.update(safeDt, elapsed);
+    winter?.update(safeDt);
     if(!delivery)santaFlight.update(safeDt, elapsed);
     santaVisit?.update(safeDt, elapsed);
     storyElapsed = isCaptureMode ? storyElapsed + safeDt : (performance.now() - storyStarted) / 1000;
@@ -626,7 +648,7 @@ async function init() {
   window.__globe = {
     ready: true,
     version: '0.3.2',
-    getStoryState: () => santaVisit?.getState() ?? delivery!.getState(),
+    getStoryState: () => santaVisit?.getState() ?? {...delivery!.getState(),angles:winter?.angles()},
     setStoryTime(seconds) { if(isCaptureMode && delivery){storyElapsed=Math.max(0,seconds);delivery.update(0,storyElapsed);renderer.render(scene,camera);} },
     getMotionStatus: gestures.getMotionStatus,
     getOrientationStatus: gestures.getOrientationStatus,

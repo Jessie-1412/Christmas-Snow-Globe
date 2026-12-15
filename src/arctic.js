@@ -36,7 +36,7 @@ function rI(o) {
 function vf(o, e, t, s, n) { const i = yn(o, new THREE.ConeGeometry(s, n, 5, 1), zc, e, n / 2, t); i.rotation.y = .3; const r = yn(o, new THREE.ConeGeometry(s * .55, n * .47, 5, 1), Sr, e, n * .765, t); r.rotation.y = .3; }
 function Gl(o, e, t, s, n) {
     const i = new THREE.Group;
-    i.position.set(e, .025, t), o.add(i);
+    i.name = "Snowy pine", i.position.set(e, .025, t), o.add(i);
     const r = N0(n), a = yn(i, new THREE.CylinderGeometry(.024, .052, s * .81, 7), Jn, 0, s * .36, 0);
     a.rotation.z = (r() - .5) * .05;
     const l = Math.max(7, Math.round(s * 10));
@@ -44,12 +44,14 @@ function Gl(o, e, t, s, n) {
         const u = c / l, h = s * (.14 + u * .78), d = (1 - u) ** 1.08 * s * .32, p = c < 3 ? 11 : 9;
         for (let f = 0; f < p; f++) {
             const m = f / p * Math.PI * 2 + (r() - .5) * .24 + c * .25, y = d * (.74 + r() * .29), x = new THREE.Vector3(0, h, 0), _ = new THREE.Vector3(Math.cos(m) * y, h - y * .28, Math.sin(m) * y);
+            const branch = i.children.length;
             lw(i, x, _, .01 + (1 - u) * .012, c % 3 === 0 ? Sf : KU);
             const b = yn(i, new THREE.ConeGeometry(.058 + y * .17, y * .93, 5, 1), c % 4 === 0 ? Sf : aw);
             if (b.position.copy(x.clone().lerp(_, .61)), b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), _.clone().sub(x).normalize()), r() > .17) {
                 const S = Oi(i, y * .3, .025 + s * .015, y * .2, c % 3 === 0 ? Sr : zc, _.x * .8, _.y + .028, _.z * .8, 9);
                 S.rotation.y = m;
             }
+            for (let k = branch; k < i.children.length; k++) i.children[k].userData.branch = branch;
         }
     }
     return yn(i, new THREE.ConeGeometry(.04, s * .2, 7), Sf, 0, s * .94, 0), Oi(i, .05, .028, .05, Sr, 0, s * 1.03, 0, 10), i;

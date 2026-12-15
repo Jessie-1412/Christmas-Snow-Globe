@@ -5,7 +5,7 @@ import { createSantaFlight } from './santa-flight.ts';
 const clamp=THREE.MathUtils.clamp;
 const ease=(a:number,b:number,t:number)=>{const u=clamp((t-a)/(b-a),0,1);return u*u*(3-2*u);};
 // Five extra seconds are shared by the inbound and outbound flights.
-export const DELIVERY_TIMING={departure:25,boyExit:35,pickup:38,home:41,nextArrival:158};
+export const DELIVERY_TIMING={departure:25,drop:12.3,nextArrival:120};
 
 /** A self-contained story; all coordinates below are inside the existing city mount. */
 export function createSantaDelivery(cabinScene:THREE.Group) {
@@ -87,7 +87,11 @@ export function createSantaDelivery(cabinScene:THREE.Group) {
   // Only the entrance's internal solid wall is opened; roof, steps, trim and exterior stay in place.
   const cabin=cabinScene.children.find(o=>o instanceof THREE.Group&&Math.abs(o.position.x-.23)<.001&&Math.abs(o.position.z+.2)<.001) as THREE.Group;
   if(!cabin)throw new Error('Cabin door not found');
-  const door=new THREE.Group();door.position.set(.23-.08,.12,-.2+.417);group.add(door);
+  // Match the jamb after the static water lens expands the cabin.
+  const door=new THREE.Group();
+  door.position.set(.18,.123,.237);
+  door.scale.x=1.12;
+  group.add(door);
   const pieces=[...cabin.children].filter(o=>o instanceof THREE.Mesh) as THREE.Mesh[];
   const solid=pieces.find(o=>o.geometry.type==='BoxGeometry'&&Math.abs((o.geometry as THREE.BoxGeometry).parameters.width-.89)<.001)!;
   const wood=solid.material as THREE.Material;
@@ -112,9 +116,11 @@ export function createSantaDelivery(cabinScene:THREE.Group) {
       for(const s of [-1,1])mesh(cabin,new THREE.BoxGeometry(.02,.44,.025),material,.035+s*.105,.235,.395);
       mesh(cabin,new THREE.BoxGeometry(.23,.02,.025),material,.035,.445,.395);
       mesh(cabin,new THREE.BoxGeometry(.23,.02,.025),material,.035,.025,.395);
-    }else if(leaf||knob||wreath){cabin.remove(o);o.position.sub(new THREE.Vector3(-.08,0,.417));door.add(o);}
+    }else if(leaf||knob||wreath){cabin.remove(o);o.position.sub(new THREE.Vector3(-.06,0,.417));door.add(o);}
   }
   batch(door);
+  const glow=new THREE.MeshStandardMaterial({color:0xa05d34,emissive:0xffa441,emissiveIntensity:.52});
+  const interior=mesh(group,new THREE.BoxGeometry(.21,.35,.006),glow,.28,.376,-.18);
   let floorAt=(x:number,z:number)=>.07;
   const prepareGround=(scene:THREE.Group)=>{
     scene.updateMatrixWorld(true);const inverse=scene.matrixWorld.clone().invert();
@@ -128,16 +134,52 @@ export function createSantaDelivery(cabinScene:THREE.Group) {
       ray.set(new THREE.Vector3(x,.37,z),new THREE.Vector3(0,-1,0));const h=ray.intersectObjects(surfaces,false)[0]?.point.y??.07;cache.set(key,h);return h;
     };
   };
+  // A second parcel rides on the sleigh when the previous one is still outside.
+  const cargo=gift.clone();
+  cargo.position.set(-.48,.40,0);
+  cargo.scale.setScalar(1.42);
+  cargo.traverse(o=>{if(o instanceof THREE.Mesh)o.material=o.material.clone();});
+  flight.miniature.add(cargo);
+
   const fadeMaterials=new Set<THREE.MeshStandardMaterial>();
   flight.group.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material as THREE.MeshStandardMaterial;m.transparent=true;fadeMaterials.add(m);}});
   const land=new THREE.Vector3(.24,.14,1.12),stand=new THREE.Vector3(-.08,0,.91),doorstep=new THREE.Vector3(.265,0,.53);
   // Coordinates in city-mount space: the upper sky is ~1.8 above this miniature's floor.
   const arrival=new THREE.CatmullRomCurve3([new THREE.Vector3(-.58,1.57,-.56),new THREE.Vector3(.20,1.50,.30),new THREE.Vector3(.30,1.00,1.13),land]);
   const departure=new THREE.CatmullRomCurve3([land,new THREE.Vector3(.30,1.00,1.13),new THREE.Vector3(.24,1.50,.34),new THREE.Vector3(-.48,1.67,-.57)]);
+  let now=0, lastPickup=-Infinity, knockTime=-Infinity, visitStart=-Infinity;
+  let found=false;
+  const {nextArrival:period,drop}=DELIVERY_TIMING;
+  // Each completed delivery leaves exactly one parcel, even after a background tab skips cycles.
+  function occupied(at:number){
+    const latest=Math.floor((at-drop)/period)*period+drop;
+    // If the boy took it after landing, Santa has already decided to keep his parcel.
+    const nextEligible=(Math.floor((lastPickup-7.5)/period)+1)*period+drop;
+    return latest>=drop && latest>=nextEligible;
+  }
+  function knock(){
+    if(now<visitStart+5.9)return false;
+    knockTime=now;
+    const phase=now%period;
+    // Keep the steps clear during Santa's walk. A knock still moves the door immediately.
+    const clearAt=skipped?7.6:15.3;
+    visitStart=phase>=4.1 && phase<clearAt ? now-phase+clearAt : now;
+    found=occupied(visitStart);
+    return visitStart>now;
+  }
   let state={time:0,cycle:0,stage:'arrival',gift:'carried',boyVisible:false,santaVisible:false,flightVisible:false,opacity:0};
+
+  let reaction='idle', skipped=false;
   const update=(_dt:number,elapsed:number)=>{
+    now=elapsed;
+    const age=now-visitStart;
+    if(found && age>=2.65)lastPickup=visitStart+2.65;
     const clock=((elapsed%DELIVERY_TIMING.nextArrival)+DELIVERY_TIMING.nextArrival)%DELIVERY_TIMING.nextArrival;
     const t=clock<7.5?clock/1.5:clock<18?clock-2.5:clock<25?15.5+(clock-18)*4.5/7:clock-5;
+    const cycleStart=elapsed-clock;
+    // Decide on landing. A later pickup cannot make Santa turn around mid-departure.
+    skipped=cycleStart>=period && (lastPickup<cycleStart-period+drop || lastPickup>=cycleStart+7.5);
+    cargo.visible=skipped || t<5;
     const flying=t<4.8||t>=15.5&&t<20;
     flight.group.visible=t<20;flight.seatedSanta.visible=t<5.2||t>=15.0;
     let opacity=1;
@@ -153,7 +195,7 @@ export function createSantaDelivery(cabinScene:THREE.Group) {
     fadeMaterials.forEach(m=>{m.opacity=opacity;m.depthWrite=opacity>.98;});
     flight.animate(t,flying?ease(0,1,t)*(1-ease(4,5,t))+ease(15.5,16.2,t):0);
     const outbound=t>=5.2&&t<8.4,returning=t>=11.5&&t<14.8;
-    santa.root.visible=t>=5.0&&t<15.2;
+    santa.root.visible=!skipped&&t>=5.0&&t<15.2;
     const travel=outbound?ease(5.2,8.4,t):returning?1-ease(11.5,14.8,t):t<5.2?0:t<11.5?1:0;
     santa.root.position.copy(stand).lerp(doorstep,travel);
     // Steps use the existing rendered treads; no terrain or stair changes.
@@ -165,31 +207,58 @@ export function createSantaDelivery(cabinScene:THREE.Group) {
     // Smoothly climb off/on the seat, keeping the standing and seated figures from overlapping.
     if(t<5.4){santa.root.position.y+=.08*(1-ease(5,5.4,t));}
     if(t>=14.8)santa.root.position.y+=.08*ease(14.8,15.2,t);
-    flight.seatedSanta.visible=t<5.0||t>=15.2;
-    boy.root.visible=t>=30&&t<36;
-    const pickupBend=ease(32,32.7,t)*(1-ease(33.0,33.6,t));
-    const fromHouse=new THREE.Vector3(.265,0,.15);
-    const boyU=t<33?ease(30,32,t):1-ease(33.6,36,t);
-    boy.root.position.copy(fromHouse).lerp(new THREE.Vector3(.265,0,.31),boyU);
-    boy.root.position.y=floorAt(boy.root.position.x,boy.root.position.z)+.003;
-    boy.root.rotation.y=t<33.6?0:Math.PI;
-    boy.pose(t,(t<32||t>=33.6)&&boy.root.visible?1:0,pickupBend,t>=33?1:pickupBend*.7);
-    door.rotation.y=-1.35*ease(29.5,30.4,t)*(1-ease(35.7,36.6,t));
-    gift.visible=t>=5&&t<36;
-    gift.scale.setScalar(1);
-    if(t<9.8){
-      // Keep the wrapped box in Santa's mittens, then lower it onto the porch.
-      const held=new THREE.Vector3(0,.20,.23).applyMatrix4(santa.root.matrix.clone().compose(santa.root.position,santa.root.quaternion,santa.root.scale));
-      const target=new THREE.Vector3(doorstep.x,floorAt(doorstep.x,doorstep.z-.14)+.007,doorstep.z-.14);
-      gift.position.copy(held).lerp(target,ease(8.5,9.8,t));gift.rotation.y=santa.root.rotation.y;
-    }else if(t<33){gift.position.set(doorstep.x,floorAt(doorstep.x,doorstep.z-.14)+.007,doorstep.z-.14);gift.rotation.y=.18;}
-    else{
-      const held=new THREE.Vector3(0,.18,.15).applyMatrix4(new THREE.Matrix4().compose(boy.root.position,boy.root.quaternion,boy.root.scale));
-      const target=new THREE.Vector3(doorstep.x,floorAt(doorstep.x,doorstep.z-.14)+.007,doorstep.z-.14);
-      gift.position.copy(target).lerp(held,ease(33,33.6,t));gift.rotation.y=boy.root.rotation.y;
+    flight.seatedSanta.visible=skipped||t<5.0||t>=15.2;
+    if(skipped){
+      // Look toward the porch, then settle back into the seat.
+      flight.seatedSanta.rotation.x=-.15*ease(5,7,t)*(1-ease(12,14,t));
+    }else flight.seatedSanta.rotation.x=0;
+
+    const active=age>=0 && age<5.9;
+    boy.root.visible=active && age>.43 && age<5.42;
+    const knockAge=now-knockTime;
+    const open=ease(.1,.67,age)*(1-ease(5.14,5.9,age));
+    interior.visible=open>0;
+    glow.emissiveIntensity=open*.95;
+    door.rotation.y=1.52*open + (knockAge<.42 ? .07*Math.abs(Math.sin(knockAge*17))*Math.exp(-5*knockAge):0);
+    const walk=ease(.52,1.82,age)*(1-ease(4,5.35,age));
+    const turn=ease(3.48,4.14,age);
+    const bend=found?ease(2.12,2.62,age)*(1-ease(2.68,3.18,age)):0;
+    const delight=found?Math.sin(Math.PI*ease(1.7,2.18,age)):0;
+    const scratch=found?0:ease(1.84,2.25,age)*(1-ease(3.03,3.48,age));
+    const carry=found?ease(2.32,2.74,age):0;
+    boy.root.position.set(.265,.228+.055*delight,THREE.MathUtils.lerp(-.025,.31,walk));
+    boy.root.rotation.y=turn*Math.PI+scratch*.44*Math.sin(4*age);
+    boy.pose(age,walk>0&&walk<1?1:0,bend,carry);
+    boy.body.rotation.z=.15*scratch;
+    boy.arms[1].rotation.z+=scratch*(2.92+.14*Math.sin(19*age));
+    boy.arms[1].rotation.x-=scratch*.24;
+    boy.arms.forEach((a,i)=>a.rotation.z+=(i?1:-1)*delight*2.32);
+    reaction=!active?(age<0?'queued':'idle'):age<1.7?'checking':age>=3.48?'returning':found?'happy':'scratching';
+
+    const outside=occupied(now);
+    const heldSanta=!skipped && t>=5 && clock<drop;
+    const heldBoy=found && age>=2.65 && age<5.42;
+    gift.visible=heldSanta||heldBoy||outside;
+    const porchZ=doorstep.z-.14;
+    const target=new THREE.Vector3(doorstep.x,floorAt(doorstep.x,porchZ)+.005,porchZ);
+    gift.position.copy(target);
+    gift.rotation.y=.18;
+    if(heldSanta){
+      santa.root.updateMatrix();
+      const lower=ease(8.5,9.8,t);
+      gift.position.set(0,.20,.23).applyMatrix4(santa.root.matrix).lerp(target,lower);
+      gift.rotation.y=THREE.MathUtils.lerp(santa.root.rotation.y,Math.PI+.18,lower);
+    }else if(heldBoy){
+      boy.root.updateMatrix();
+      const lift=ease(2.65,3.18,age);
+      gift.position.lerp(new THREE.Vector3(0,.18,.173).applyMatrix4(boy.root.matrix),lift);
+      gift.rotation.y=THREE.MathUtils.lerp(.18,boy.root.rotation.y,lift);
     }
-    state={time:clock,cycle:Math.floor(elapsed/DELIVERY_TIMING.nextArrival),stage:t<5?'arrival':t<8.4?'Santa walks to door':t<10.8?'placing gift':t<15.5?'Santa returns to sleigh':t<20?'departure':t<30?'waiting for boy':t<33?'boy comes out':t<36?'boy takes gift home':'waiting for next delivery',gift:t<5?'on sleigh':t<9.8?'carried by Santa':t<33?'on doorstep':t<36?'carried by boy':'inside house',boyVisible:boy.root.visible,santaVisible:santa.root.visible,flightVisible:flight.group.visible,opacity};
+    const stage=t<5?'arrival':t>=20?'waiting':t>=15.5?'departure':skipped?'keeping gift':t<8.4?'Santa walks to door':t<10.8?'placing gift':'Santa returns to sleigh';
+    state={time:clock,cycle:Math.floor(elapsed/period),stage,
+      gift:heldBoy?'carried by boy':heldSanta?'carried by Santa':outside?'on doorstep':t<5?'on sleigh':'inside house',
+      boyVisible:boy.root.visible,santaVisible:santa.root.visible,flightVisible:flight.group.visible,opacity};
   };
   update(0,0);
-  return {group,door,flight,prepareGround,groundAt:(x:number,z:number)=>floorAt(x,z),update,getState:()=>({...state,santa:santa.root.position.toArray(),boy:boy.root.position.toArray(),giftPosition:gift.position.toArray(),flight:flight.group.position.toArray(),doorAngle:door.rotation.y})};
+  return {knock,group,door,flight,prepareGround,groundAt:(x:number,z:number)=>floorAt(x,z),update,getState:()=>({...state,reaction,skipped,cargo:cargo.visible&&flight.group.visible,santa:santa.root.position.toArray(),boy:boy.root.position.toArray(),giftPosition:gift.position.toArray(),flight:flight.group.position.toArray(),doorAngle:door.rotation.y})};
 }

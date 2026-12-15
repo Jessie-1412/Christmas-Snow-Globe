@@ -1,6 +1,7 @@
 import { bindMotionSensor } from './motion';
 import { bindOrientationSensor } from './orientation';
 export function bindGlobeGestures(canvas: HTMLCanvasElement, actions: {
+  tap?: (x:number,y:number)=>boolean|string;
   rotate: (dx: number, dy: number) => void;
   zoom: (ratio: number) => void;
   reset: () => void;
@@ -63,7 +64,9 @@ export function bindGlobeGestures(canvas: HTMLCanvasElement, actions: {
     if (!points.has(e.pointerId)) return;
     const now = performance.now();
     if (e.type === 'pointerup' && points.size === 1 && !moved && now - started < 300) {
-      if (now - lastTap < 340) { orientation.recenter();actions.reset(); lastTap = 0; } else lastTap = now;
+      const hit=actions.tap?.(e.clientX,e.clientY);
+      if(hit){lastTap=0;if(typeof hit==='string')showHint(hit);}
+      else if (lastTap && now - lastTap < 340) { orientation.recenter();actions.reset(); lastTap = 0; } else lastTap = now;
     }
     points.delete(e.pointerId); distance = 0;
     if(!points.size)orientation.pause(false);
